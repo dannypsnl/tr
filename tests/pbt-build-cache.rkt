@@ -48,62 +48,68 @@
 
 (define words '("alpha" "beta" "gamma" "delta" "epsilon"))
 
+(struct card (id title mentions transcludes locals nested body) #:transparent)
+
+(define (mk id title
+            #:mentions [mentions '()] #:transcludes [transcludes '()]
+            #:locals [locals '()] #:nested [nested '()] #:body [body '()])
+  (card id title mentions transcludes locals nested body))
+
+(define (all-transcludes c)
+  (append (card-transcludes c) (card-locals c) (card-nested c)))
+
 (define (gen:edges earlier-ids)
-  (if (set-empty? earlier-ids)
-      (gen:const (cons '() '()))
-      (gen:let ([roles (apply gen:tuple
-                              (set-map earlier-ids
-                                       (lambda (_) (gen:one-of '(none mention transclude)))))])
-               (cons (for/list ([x earlier-ids] [r roles] #:when (eq? r 'mention)) x)
-                     (for/list ([x earlier-ids] [r roles] #:when (eq? r 'transclude)) x)))))
+  (gen:let ([roles (apply gen:tuple
+                          (for/list ([_ earlier-ids])
+                            (gen:one-of '(none mention transclude local nested))))])
+           (for/fold ([h (hash)]) ([x earlier-ids] [r roles])
+             (hash-update h r (lambda (l) (cons x l)) '()))))
 
 (define (gen:card i earlier-ids)
   (gen:let ([title (gen:one-of words)]
             [edges (gen:edges earlier-ids)]
             [body (gen:list (gen:one-of words) #:max-length 3)])
-           (list (format "c~a" i) title (car edges) (cdr edges) body)))
+           (define (role r) (hash-ref edges r '()))
+           (card (format "c~a" i) title
+                 (role 'mention) (role 'transclude) (role 'local) (role 'nested) body)))
 
 (define (gen:card-graph #:max-cards [max-cards 5])
   (gen:bind
     (gen:integer-in 1 max-cards)
     (lambda (n)
-      (let loop ([i 0]
-                 [ids (set)]
-                 [gens '()])
-        (if (= i n)
-            (apply gen:tuple (reverse gens))
-            (loop (add1 i)
-                  (set-add ids (format "c~a" i))
-                  (cons (gen:card i ids) gens)))))))
-
+      (apply gen:tuple
+             (for/list ([i n])
+               (gen:card i (for/list ([j i]) (format "c~a" j))))))))
 
 (define (card->scrbl-lines c)
-  (match-define (list id title mentions transcludes body) c)
-  (define body-words (if (null? body) '("x") body))
-  (define refs (append (for/list ([m mentions]) (format "@mention{~a}" m))
-                       (for/list ([t transcludes]) (format "@transclude{~a}" t))))
-  (list (format "@title{~a}" title)
+  (define (refs form addrs) (for/list ([a addrs]) (format "@~a{~a}" form a)))
+  (define (wrap template addrs)
+    (if (null? addrs) '() (list (format template (string-join (refs "transclude" addrs) " ")))))
+  (define body-words (if (null? (card-body c)) '("x") (card-body c)))
+  (list (format "@title{~a}" (card-title c))
         "@date{2024-01-01}"
-        (string-join (cons (format "@p{~a}" (string-join body-words " ")) refs) " ")))
+        (string-join (append (list (format "@p{~a}" (string-join body-words " ")))
+                             (refs "mention" (card-mentions c))
+                             (refs "transclude" (card-transcludes c))
+                             (wrap "@tr/card{@title{L} ~a}" (card-locals c))
+                             (wrap "@tr/card{@title{O} @tr/card{@title{I} ~a}}" (card-nested c)))
+                     " ")))
 
 (define (write-graph! graph)
   (for ([c graph])
     (apply write-file!
-           (build-path proj "content" "post" (format "~a.scrbl" (first c)))
+           (build-path proj "content" "post" (format "~a.scrbl" (card-id c)))
            (card->scrbl-lines c))))
 
 (define (apply-edit c edit-kind marker)
-  (match-define (list id title mentions transcludes body) c)
   (case edit-kind
-    [(title) (list id (string-append title "-" marker) mentions transcludes body)]
-    [(body) (list id title mentions transcludes (cons marker body))]))
-
+    [(title) (struct-copy card c [title (string-append (card-title c) "-" marker)])]
+    [(body) (struct-copy card c [body (cons marker (card-body c))])]))
 
 (define (referrers-via graph edge-of)
   (define h (make-hash))
-  (for ([c graph])
-    (define id (first c))
-    (for ([dep (edge-of c)]) (hash-update! h dep (lambda (l) (cons id l)) '())))
+  (for* ([c graph] [dep (edge-of c)])
+    (hash-update! h dep (lambda (l) (cons (card-id c) l)) '()))
   h)
 
 (define (closure-from h seed-ids)
@@ -114,17 +120,16 @@
 (define (neighbor-title-deps-of graph)
   (define h (make-hash))
   (define (add! a b) (hash-update! h a (lambda (l) (cons b l)) '()))
-  (for ([c graph])
-    (define id (first c))
-    (for ([m (append (third c) (fourth c))]) (add! id m) (add! m id)))
+  (for* ([c graph] [m (append (card-mentions c) (all-transcludes c))])
+    (add! (card-id c) m)
+    (add! m (card-id c)))
   h)
 
 (define (expected-rebuild graph edited-id edit-kind)
   (define neighbor-title-deps (neighbor-title-deps-of graph))
-  (define transclude-referrers (referrers-via graph fourth))
+  (define transclude-referrers (referrers-via graph all-transcludes))
   (define seed (cons edited-id (if (eq? edit-kind 'title) (hash-ref neighbor-title-deps edited-id '()) '())))
   (closure-from transclude-referrers seed))
-
 
 (define (single-edit-holds? graph edit-index edit-kind marker)
   (fresh-project!)
@@ -132,7 +137,7 @@
   (build!)
 
   (define edited-card (list-ref graph edit-index))
-  (define edited-id (first edited-card))
+  (define edited-id (card-id edited-card))
   (define edited-path (build-path proj "content" "post" (format "~a.scrbl" edited-id)))
   (define graph* (list-set graph edit-index (apply-edit edited-card edit-kind marker)))
 
@@ -153,8 +158,8 @@
   (require rackunit)
 
   (test-case "mention is bidirectional on title edit, not on body edit"
-    (define graph (list (list "c0" "Zero" '() '() '("alpha"))
-                        (list "c1" "One" '("c0") '() '("beta"))))
+    (define graph (list (mk "c0" "Zero" #:body '("alpha"))
+                        (mk "c1" "One" #:mentions '("c0") #:body '("beta"))))
     (check-true (single-edit-holds? graph 0 'title "x")
                 "c1 mentions c0: c0's title changed, c1 must be in the rebuild set")
     (check-true (single-edit-holds? graph 0 'body "y")
@@ -165,19 +170,26 @@
                 "c1's body-only change must NOT drag c0 in (backlinks fold title only)"))
 
   (test-case "transclude referrer rebuilds on any edit, and it chains"
-    (define graph (list (list "c0" "Zero" '() '() '("alpha"))
-                        (list "c1" "One" '() '("c0") '("beta"))
-                        (list "c2" "Two" '() '("c1") '("gamma"))))
+    (define graph (list (mk "c0" "Zero" #:body '("alpha"))
+                        (mk "c1" "One" #:transcludes '("c0") #:body '("beta"))
+                        (mk "c2" "Two" #:transcludes '("c1") #:body '("gamma"))))
     (check-true (single-edit-holds? graph 0 'body "y")
                 "c1 transcludes c0 and c2 transcludes c1: a body-only edit to c0 must rebuild all three"))
 
   (test-case "transclude is also bidirectional on title edit (via context, not just backlinks)"
-    (define graph (list (list "c0" "delta" '() '() '())
-                        (list "c1" "beta" '() '() '())
-                        (list "c2" "gamma" '() '("c1") '())
-                        (list "c3" "delta" '("c1") '("c0") '())))
+    (define graph (list (mk "c0" "delta")
+                        (mk "c1" "beta")
+                        (mk "c2" "gamma" #:transcludes '("c1"))
+                        (mk "c3" "delta" #:mentions '("c1") #:transcludes '("c0"))))
     (check-true (single-edit-holds? graph 2 'title "epsilon")
                 "c2 transcludes c1: c2's title changed, c1 must also rebuild via c1's context"))
+
+  (test-case "transclude inside @tr/card, nested or not, behaves like a top-level transclude"
+    (define graph (list (mk "c0" "Zero" #:body '("alpha"))
+                        (mk "c1" "One" #:locals '("c0"))
+                        (mk "c2" "Two" #:nested '("c1"))))
+    (check-true (single-edit-holds? graph 0 'body "y"))
+    (check-true (single-edit-holds? graph 2 'title "x")))
 
   (define num-trials
     (or (let ([v (getenv "TR_PBT_TESTS")]) (and v (string->number v)))
