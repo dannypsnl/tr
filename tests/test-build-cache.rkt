@@ -1,5 +1,4 @@
 #lang racket
-;; end-to-end test of content-addressed cache invalidation in search-and-build
 (require "../private/build.rkt"
          "../private/config.rkt"
          "../private/metadata-store.rkt")
@@ -23,7 +22,6 @@
                  "(define site (hash 'domain \"example.com\" 'title \"T\" 'description \"D\" 'output-path \"_build\"))")
     (setup-config! "site.rkt")))
 
-;; run a build, return the set of addrs whose embed.html was (re)generated
 (define (build!)
   (parameterize ([current-directory proj])
     (define text (with-output-to-string (lambda () (search-and-build "content"))))
@@ -31,9 +29,6 @@
 
 (define (rebuilt? built addr) (set-member? built addr))
 
-;; build the same content into a different output dir (its own site config),
-;; returning the set of (re)rendered addrs; used to exercise the cross-target
-;; content store
 (define (build-into! out)
   (parameterize ([current-directory proj])
     (define cfg (format "site-~a.rkt" out))
@@ -44,7 +39,6 @@
     (setup-config! cfg))
   (build!))
 
-;; the rendered <output>/<addr>/index.html as a string
 (define (output-index out addr)
   (file->string (build-path proj out addr "index.html")))
 
@@ -139,10 +133,6 @@
   ;; case already loaded would yield an empty re-render here.
 
   (test-case "a second output target copies from the store instead of re-rendering"
-    ;; The deploy path builds two trees (e.g. dev then release) from one shared
-    ;; _tmp. Identical content + identical render-config means identical
-    ;; signatures, so the second target is a pure copy out of the content store:
-    ;; nothing re-renders, yet its output is present and byte-correct.
     (fresh-project!)
     (parameterize ([current-directory proj])
       (write-file! (build-path "content" "post" "sx.scrbl")
@@ -158,9 +148,6 @@
                 "_out2/sx/index.html (which transcludes sy) was materialized too"))
 
   (test-case "reverting a card materializes the earlier output from the store"
-    ;; A content store makes a revert a cache HIT: the earlier signature's entry
-    ;; is still on disk, so the on-disk output is restored to the earlier render
-    ;; rather than being left at the intermediate one.
     (fresh-project!)
     (parameterize ([current-directory proj])
       (write-file! (build-path "content" "post" "rv.scrbl")
@@ -184,9 +171,6 @@
                 "on-disk output reverted to version one, not left at version two"))
 
   (test-case "an unchanged rebuild does not rewrite index.html (per-target stamp)"
-    ;; the .sig stamp records which signature this target's output was built for;
-    ;; when it still matches, produce-index! is skipped, so index.html is left
-    ;; untouched on disk (its mtime does not advance).
     (fresh-project!)
     (parameterize ([current-directory proj])
       (write-file! (build-path "content" "post" "st.scrbl")
@@ -202,9 +186,6 @@
                   "unchanged rebuild leaves index.html untouched (produce-index! skipped)"))
 
   (test-case "a deleted output re-materializes despite a matching stamp"
-    ;; output-fresh? does not trust the stamp alone: if a cached output file is
-    ;; missing (here index.html, deleted to simulate an interrupted/tampered
-    ;; build) the next build rebuilds the output from the still-cached entry.
     (fresh-project!)
     (parameterize ([current-directory proj])
       (write-file! (build-path "content" "post" "hl.scrbl")
@@ -234,9 +215,6 @@
     (check-true (file-exists? embed) "the missing embed.html was republished"))
 
   (test-case "a shell-only config change (header) re-emits index.html without re-rendering any card"
-    ;; `header`/`head`/`html-lang` reach only the page shell, never the embed --
-    ;; so they key the per-target stamp, not the content store. Editing one must
-    ;; update every index.html while re-rendering (and re-LaTeX-ing) nothing.
     (fresh-project!)
     (parameterize ([current-directory proj])
       (write-file! (build-path "content" "post" "sh.scrbl")
