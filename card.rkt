@@ -167,16 +167,23 @@
              (ol (for/list ([addr entries])
                    (recur-toc addr (sub1 (toc/depth))))))))
 
+(define (author-entries addr)
+  (define authors (fetch-metadata addr 'authors '()))
+  (define wrap-authors
+    (for/list ([author authors])
+      (a 'class: "link-self" 'href: (string-append "/" author) (fetch-metadata author 'title))))
+
+  (define name-authors (fetch-metadata addr 'name-authors '()))
+
+  (append wrap-authors name-authors))
+
 (define (tree path)
   (define meta-queue (make-queue))
   (when (fetch-metadata (self-addr) 'date)
     (enqueue! meta-queue (span (fetch-metadata (self-addr) 'date))))
-  (define authors
-    (for/list ([addr (fetch-metadata (self-addr) 'authors)])
-      (a 'class: "link-self" 'href: (string-append "/" addr) (fetch-metadata addr 'title))))
-  (define name-authors (fetch-metadata (self-addr) 'name-authors))
-  (unless (empty? (append authors name-authors))
-    (enqueue! meta-queue (span (add-between (append authors name-authors) ", "))))
+  (define authors (author-entries (self-addr)))
+  (unless (empty? authors)
+    (enqueue! meta-queue (span (add-between authors ", "))))
   (when (fetch-metadata (self-addr) 'doi)
     (enqueue! meta-queue (span (a 'class: "link-self"
                                   'href: (string-append "https://doi.org/" (fetch-metadata (self-addr) 'doi))
@@ -209,7 +216,7 @@
              (tr-h1 addr (fetch-metadata addr 'title) (fetch-metadata addr 'taxon) #:numbered? #t)
              (span 'class: "metadata"
                    (span (fetch-metadata addr 'date))
-                   (span (fetch-metadata addr 'author))))
+                   (span (add-between (author-entries addr) ", "))))
            (disable-prefix (transcluded-embed addr))))
 
 (define (transcluded-embed addr)
