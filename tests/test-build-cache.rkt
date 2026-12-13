@@ -123,7 +123,8 @@
     (parameterize ([current-directory proj])
       (write-file! (build-path "content" "post" "lc0.scrbl")
                    "@title{LC0}" "@date{2024-01-01}" "@p{child two}"))
-    (check-true (rebuilt? (build!) "lc1")))
+    (check-true (rebuilt? (build!) "lc1"))
+    (check-true (regexp-match? #rx"child two" (output-index "_build" "lc1"))))
 
   (test-case "editing a child transcluded inside a nested @tr/card rebuilds the parent"
     (fresh-project!)
@@ -139,7 +140,24 @@
     (parameterize ([current-directory proj])
       (write-file! (build-path "content" "post" "nz.scrbl")
                    "@title{NZ}" "@date{2024-01-01}" "@p{nested two}"))
-    (check-true (rebuilt? (build!) "na")))
+    (check-true (rebuilt? (build!) "na"))
+    (check-true (regexp-match? #rx"nested two" (output-index "_build" "na"))))
+
+  (test-case "editing a transcluded child updates the parent's output within one process"
+    (fresh-project!)
+    (parameterize ([current-directory proj])
+      (write-file! (build-path "content" "post" "tc0.scrbl")
+                   "@title{TC0}" "@date{2024-01-01}" "@p{embedded one}")
+      (write-file! (build-path "content" "post" "tc1.scrbl")
+                   "@title{TC1}" "@date{2024-01-01}" "@p{parent} @transclude{tc0}"))
+    (build!)
+    (check-true (regexp-match? #rx"embedded one" (output-index "_build" "tc1")))
+    (sleep 1)
+    (parameterize ([current-directory proj])
+      (write-file! (build-path "content" "post" "tc0.scrbl")
+                   "@title{TC0}" "@date{2024-01-01}" "@p{embedded two}"))
+    (build!)
+    (check-true (regexp-match? #rx"embedded two" (output-index "_build" "tc1"))))
 
   (test-case "editing a mentioned neighbor's title rebuilds the referrer"
     (fresh-project!)

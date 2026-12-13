@@ -50,10 +50,10 @@
             (lambda ()
               (raise-user-error 'tr "card ~a refers to an unknown address ~s" from addr))))
 
-(define (produce-scrbl addr-list addr->path mode)
-  (define (tmp-scrbl-path addr content-hash mode)
+(define (produce-scrbl addr-list addr->path signatures mode)
+  (define (tmp-scrbl-path addr module-key mode)
     (build-path "_tmp"
-                (string-append addr "-" content-hash "." mode ".scrbl")))
+                (string-append addr "-" module-key "." mode ".scrbl")))
   #|
   dynamic-rerequire's own staleness check (racket/rerequire.rkt: check-latest)
   is `(ts . > . mod-timestamp)`, entirely independent of tr's own content-hash
@@ -65,9 +65,14 @@
   so dynamic-rerequire serves a stale render even though tr already
   correctly decided this addr needs rebuilding.
 
-  Naming the tmp file after its own content hash sidesteps mtime comparison
-  entirely: distinct content is always making a new path dynamic-rerequire
-  has never seen (hence guaranteed a fresh load).
+  The same holds when the source is unchanged but something the render reads
+  at instantiation changed (a transcluded child's embed.html, a neighbor's
+  metadata): the module text is identical, so dynamic-rerequire keeps the
+  stale instance.
+
+  Naming the tmp file after its text and its build signature sidesteps mtime
+  comparison entirely: a distinct render is always a new path
+  dynamic-rerequire has never seen (hence guaranteed a fresh load).
   |#
   (define (content-hash-of content)
     (sha1 (open-input-bytes (string->bytes/utf-8 content))))
@@ -80,23 +85,23 @@
   #|
   Order matters:
   1. the marker is added before the file is written
-  2. sweeping stale hashes happens only after keeping content-hash
+  2. sweeping stale hashes happens only after keeping the current one
   |#
-  (define (write-tmp-scrbl! addr content content-hash)
-    (define tmp-path (tmp-scrbl-path addr content-hash mode))
-    (scrbl-marker-add! addr mode content-hash)
+  (define (write-tmp-scrbl! addr content module-key)
+    (define tmp-path (tmp-scrbl-path addr module-key mode))
+    (scrbl-marker-add! addr mode module-key)
     (unless (file-exists? tmp-path)
       (call-with-output-file tmp-path
         (lambda (f) (displayln content f))))
-    (sweep-scrbl-hashes! addr mode #:keep content-hash)
+    (sweep-scrbl-hashes! addr mode #:keep module-key)
     tmp-path)
 
   (for/list ([addr addr-list])
     (define source-path (hash-ref addr->path addr))
     (define content
       (embed-header addr (call-with-input-file source-path port->string)))
-    (define content-hash (content-hash-of content))
-    (define tmp-path (write-tmp-scrbl! addr content content-hash))
+    (define module-key (content-hash-of (string-append (hash-ref signatures addr) "\0" content)))
+    (define tmp-path (write-tmp-scrbl! addr content module-key))
     (define output-path
       (cond
         [(string=? mode "embed") (build-path "_tmp" (string-append addr "." mode ".html"))]
@@ -219,7 +224,7 @@
   (define shell-tag (config:render-shell-config-tag))
   (define (output-sig-of sig)
     (sha1 (open-input-bytes (string->bytes/utf-8 (string-append sig "\0" shell-tag)))))
-  (define embed-cards (produce-scrbl sorted-addr-list addr->path "embed"))
+  (define embed-cards (produce-scrbl sorted-addr-list addr->path signatures "embed"))
   (define card-of (for/hash ([c embed-cards]) (values (final-card-addr c) c)))
 
   (for ([addr sorted-addr-list])
