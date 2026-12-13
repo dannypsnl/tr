@@ -89,8 +89,7 @@
   (define sigs (make-hash))
   (for ([addr topo-addrs])
     (define meta (hash-ref addr->meta addr))
-    (define children
-      (filter non-local? (hash-ref meta 'transclude '())))
+    (define children (transclude-deps meta))
     (define neighbors
       (remove-duplicates
         (filter non-local?

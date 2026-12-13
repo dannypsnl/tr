@@ -110,6 +110,21 @@
     (check-true (rebuilt? (build!) "a")
                 "editing the hand-authored asset invalidates the card even though it is never spliced into the scrbl"))
 
+  (test-case "editing a child transcluded inside @tr/card rebuilds the parent"
+    (fresh-project!)
+    (parameterize ([current-directory proj])
+      (write-file! (build-path "content" "post" "lc0.scrbl")
+                   "@title{LC0}" "@date{2024-01-01}" "@p{child one}")
+      (write-file! (build-path "content" "post" "lc1.scrbl")
+                   "@title{LC1}" "@date{2024-01-01}" "@p{parent} @tr/card{@title{Local} @transclude{lc0}}"))
+    (build!)
+    (check-true (regexp-match? #rx"child one" (output-index "_build" "lc1")))
+    (sleep 1)
+    (parameterize ([current-directory proj])
+      (write-file! (build-path "content" "post" "lc0.scrbl")
+                   "@title{LC0}" "@date{2024-01-01}" "@p{child two}"))
+    (check-true (rebuilt? (build!) "lc1")))
+
   (test-case "editing a mentioned neighbor's title rebuilds the referrer"
     (fresh-project!)
     (parameterize ([current-directory proj])
