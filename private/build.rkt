@@ -321,22 +321,6 @@
                (path->string typ-path)
                svg-path))))
 
-; A card's top-level 'transclude also lists local `parent:N` refs for each
-; nested @tr/card block; the real children of those blocks live in
-; locals[N].transclude. Expand those local refs into the non-local addrs they
-; embed, so a child transcluded only inside an @tr/card still sorts before its
-; parent (otherwise the parent's embed reads a not-yet-generated embed.html).
-(define (transclude-deps json)
-  (define locals (hash-ref json 'locals '()))
-  (append*
-    (for/list ([addr (hash-ref json 'transclude '())])
-      (cond
-        [(non-local? addr) (list addr)]
-        [else
-         (define idx (string->number (second (string-split addr ":"))))
-         (if (and idx (< idx (length locals)))
-             (filter non-local? (hash-ref (list-ref locals idx) 'transclude '()))
-             '())]))))
 (define (topo-order addr-list addr-maps-to-metajson)
   (define neighbors
     (dict->procedure (hash-map/copy addr-maps-to-metajson

@@ -2,6 +2,7 @@
 (provide
   file->json json->file
   non-local?
+  transclude-deps
   m mm)
 (require json
          racket/runtime-path)
@@ -58,3 +59,15 @@
 
 (define (non-local? addr)
   (not (string-contains? addr ":")))
+
+(define (transclude-deps json)
+  (define locals (hash-ref json 'locals '()))
+  (append*
+    (for/list ([addr (hash-ref json 'transclude '())])
+      (cond
+        [(non-local? addr) (list addr)]
+        [else
+         (define idx (string->number (second (string-split addr ":"))))
+         (if (and idx (< idx (length locals)))
+             (filter non-local? (hash-ref (list-ref locals idx) 'transclude '()))
+             '())]))))
