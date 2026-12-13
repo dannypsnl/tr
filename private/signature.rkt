@@ -18,8 +18,6 @@
       [_ acc]))
   (reverse (walk '() forms)))
 
-; Length-framed chunk so distinct chunk boundaries won't collide
-; (e.g. "ab"+"c" vs "a"+"bc").
 (define (frame bs)
   (bytes-append (string->bytes/utf-8 (number->string (bytes-length bs))) #":" bs))
 
@@ -32,7 +30,6 @@
 ; in by scribble/text and so has no render-time resolution rule of its own.
 (define (compute-source-hash source-path tmp-dir)
   (define scrbl (file->bytes source-path))
-  ; `read-inside` is slow, so we only want to do it once
   (define forms (read-inside (open-input-bytes scrbl)))
   (define (framed-file base p)
     (define full (build-path base p))
@@ -44,8 +41,6 @@
     (for/list ([p (form-paths forms 'tr/depends)]) (framed-file (current-directory) p)))
   (sha1 (open-input-bytes (apply bytes-append (frame scrbl) (append included depended)))))
 
-; Deterministic textual encoding of a jsexpr: hash keys are sorted so the
-; serialization (and thus the signature) never depends on hash iteration order.
 (define (canonical v)
   (cond
     [(hash? v)
@@ -94,8 +89,7 @@
   (define sigs (make-hash))
   (for ([addr topo-addrs])
     (define meta (hash-ref addr->meta addr))
-    (define children
-      (filter non-local? (hash-ref meta 'transclude '())))
+    (define children (transclude-deps meta))
     (define neighbors
       (remove-duplicates
         (filter non-local?
