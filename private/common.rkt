@@ -62,12 +62,12 @@
 
 (define (transclude-deps json)
   (define locals (hash-ref json 'locals '()))
-  (append*
-    (for/list ([addr (hash-ref json 'transclude '())])
-      (cond
-        [(non-local? addr) (list addr)]
-        [else
-         (define idx (string->number (second (string-split addr ":"))))
-         (if (and idx (< idx (length locals)))
-             (filter non-local? (hash-ref (list-ref locals idx) 'transclude '()))
-             '())]))))
+  (define (expand addr)
+    (cond
+      [(non-local? addr) (list addr)]
+      [else
+       (define idx (string->number (second (string-split addr ":"))))
+       (if (and idx (< idx (length locals)))
+           (append-map expand (hash-ref (list-ref locals idx) 'transclude '()))
+           '())]))
+  (append-map expand (hash-ref json 'transclude '())))

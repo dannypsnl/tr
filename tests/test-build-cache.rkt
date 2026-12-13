@@ -125,6 +125,22 @@
                    "@title{LC0}" "@date{2024-01-01}" "@p{child two}"))
     (check-true (rebuilt? (build!) "lc1")))
 
+  (test-case "editing a child transcluded inside a nested @tr/card rebuilds the parent"
+    (fresh-project!)
+    (parameterize ([current-directory proj])
+      (write-file! (build-path "content" "post" "nz.scrbl")
+                   "@title{NZ}" "@date{2024-01-01}" "@p{nested one}")
+      (write-file! (build-path "content" "post" "na.scrbl")
+                   "@title{NA}" "@date{2024-01-01}"
+                   "@p{parent} @tr/card{@title{Outer} @tr/card{@title{Inner} @transclude{nz}}}"))
+    (build!)
+    (check-true (regexp-match? #rx"nested one" (output-index "_build" "na")))
+    (sleep 1)
+    (parameterize ([current-directory proj])
+      (write-file! (build-path "content" "post" "nz.scrbl")
+                   "@title{NZ}" "@date{2024-01-01}" "@p{nested two}"))
+    (check-true (rebuilt? (build!) "na")))
+
   (test-case "editing a mentioned neighbor's title rebuilds the referrer"
     (fresh-project!)
     (parameterize ([current-directory proj])
